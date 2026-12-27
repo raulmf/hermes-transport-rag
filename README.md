@@ -179,11 +179,3 @@ The [timing script](measure_retrieval.py) checks each selected row before report
 | New CLI process for the Olloniego–Ablaña example, including imports and output capture | 10 | 1.36 s | 1.68 s |
 
 The in-memory test shuffled the 1,142 unique ordered station pairs three times. The CLI test used the same example on each launch. These results describe one Windows machine with an Intel x64 CPU, Python 3.12.16, NumPy 2.3.5 and pandas 2.2.3. Use an interactive session to avoid paying the startup cost on every question.
-
-## Data and limitations
-
-The Ministry’s [HERMES railway layer](https://mapas.fomento.gob.es/arcgis3/rest/services/Hermes/0_FERROCARRILES_3B/MapServer/0) documents corresponding attributes such as `Origen`, `Destino`, `Longitud`, `Titular` and TEN-T classifications. The original export endpoint, extraction date, measurement conventions and redistribution terms for this particular snapshot remain unverified. Check the source field definitions before converting lengths or interpreting `Shape__Length`.
-
-- Twenty ordered pairs have two records with different lengths. The CLI returns matches in CSV order up to the result limit. Inspect both before choosing a value.
-- Some incomplete requests return no evidence. Others, including `de Olloniego a Atlantis`, can return records for the known endpoint alone. Check that the endpoints match the question.
-- Similarity search can return weak matches. For a network total, query all relevant rows with a structured aggregation. For stations within a radius, use a spatial query on station geometries. Both tasks fall outside this prototype, as do journey planning and live service updates.
