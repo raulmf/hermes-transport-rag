@@ -44,6 +44,8 @@ HERMES lets you explore the map or search railway records directly with **Consul
 
 The original railway records were extracted from the HERMES `Ferrocarriles` layer through its ArcGIS REST API and saved as [`ferrocarriles.csv`](ferrocarriles.csv). The [railway layer endpoint](https://mapas.fomento.gob.es/arcgis3/rest/services/Hermes/0_FERROCARRILES_3B/MapServer/0) documents fields such as `Codigo_tramo`, `Origen`, `Destino` and `Titular`.
 
+The snapshot comes from the Ministerio de Transportes y Movilidad Sostenible. Its `Dato_desde` and `Valido_desde` fields record 16–17 October 2024. The [Ministry’s reuse notice](https://transportes.gob.es/ministerio/aviso-legal) describes the source attribution requirements. This is an independent prototype.
+
 The [index builder](createFAISSIndex.py) reads this local CSV with pandas, prepares a table for exact lookups and turns each row into a text description for similarity search. One description includes the following fields.
 
 ```text
@@ -121,7 +123,7 @@ An example of the expected answer is *«El titular del tramo entre Olloniego y A
 
 ## Run the example
 
-Use Python 3.12 from the repository root on `develop`. The exact lookup works with the bundled CSV and three Python packages.
+Use Python 3.12 from the repository root. The exact lookup works with the bundled CSV and three Python packages.
 
 ```bash
 python -m venv .venv
@@ -173,7 +175,7 @@ Both full sets exercise direct matching. The tests do not measure semantic ranki
 
 ### How fast is an exact lookup?
 
-The [timing script](measure_retrieval.py) checks each selected row before reporting latency. These measurements cover direct lookup and evidence formatting at [revision e90eb5a](https://github.com/raulmf/ollama/tree/e90eb5a1e77adfb1e9c73c87a1f14cd5999b8f7b). They exclude semantic ranking and model inference.
+The [timing script](measure_retrieval.py) checks each selected row before reporting latency. These measurements cover direct lookup and evidence formatting at revision `e90eb5a`. They exclude semantic ranking and model inference.
 
 | Measurement | Trials | Median | 95th percentile |
 | --- | ---: | ---: | ---: |
