@@ -1,12 +1,29 @@
 # Fast answers from HERMES transport data
 
-**Can an analyst ask a question in Spanish and quickly verify the answer against a transport record?** This project tests local retrieval-augmented generation (RAG) for [HERMES](https://mapas.fomento.gob.es/VisorHermes/?locale=es), the transport network viewer from Spain’s [Ministry of Transport and Sustainable Mobility](https://transportes.gob.es/movilidad-sostenible).
+[HERMES](https://mapas.fomento.gob.es/VisorHermes/?locale=es) is a public geographic information system (GIS) from Spain’s [Ministry of Transport and Sustainable Mobility](https://transportes.gob.es/movilidad-sostenible). It brings together data on roads, railways, ports, airports and terminals across Spain. The viewer offers [more than 150 thematic maps and over 300 searchable attributes](https://es.linkedin.com/posts/transportesgob_hermes-mapas-tr%C3%A1fico-activity-7184141663659778048-LAsP), covering topics from traffic volumes to infrastructure ownership.
 
-This initial feasibility study uses a local snapshot of 1,182 railway records and runs independently of the live viewer. The [benchmarks](#how-fast-is-an-exact-lookup) measure speed and accuracy for known station pairs. Semantic search quality and the accuracy of generated answers still need evaluation.
+## From a place name to a railway record
+
+With so many layers, a simple question can take several steps to answer. Searching for a station gets you to the right place, but the ownership information belongs to the stretch of track between stations.
 
 > **¿Quién figura como titular del tramo entre Olloniego y Ablaña?**
 >
-> **ADIF** appears in `Titular` for the matching record. The source also gives the direction, the line and the date from which the record is valid.
+> Who is listed as the owner of the railway segment from Olloniego to Ablaña?
+
+| 1. Search for Olloniego | 2. Inspect the railway segment |
+| --- | --- |
+| [![HERMES national map with Olloniego results for a passenger terminal and several places](docs/images/hermes-olloniego-search.jpg)](docs/images/hermes-olloniego-search.jpg) | [![HERMES railway map showing the selected Olloniego–Ablaña segment and ADIF in the Titular field](docs/images/hermes-olloniego-ablana.jpg)](docs/images/hermes-olloniego-ablana.jpg) |
+| The search suggests a passenger terminal and several places. Selecting the terminal opens its own record. | Select the rail line on the map, check `Origen` and `Destino`, then scroll to `Titular`. The listed owner is **ADIF**. |
+
+*Select either screenshot to enlarge it. Both come from the [public HERMES viewer](https://mapas.fomento.gob.es/VisorHermes/?locale=es).*
+
+## Why test retrieval-augmented generation (RAG)?
+
+This initial feasibility study asks whether analysts can go straight from a Spanish question to a verifiable answer, even when they don’t know which map layer or field to inspect. The prototype uses a local snapshot of **1,182 railway records** and runs independently of the live viewer.
+
+A direct lookup already answers the example above. Row `756` in the snapshot matches both the segment code `061320020` and the owner **ADIF** shown in HERMES. The harder case is a question that leaves out an endpoint or describes a route in other words. The prototype uses FAISS to rank candidate records when needed and can ask Ollama to explain them in Spanish. The analyst can inspect the source rows behind the answer.
+
+The [benchmarks](#how-fast-is-an-exact-lookup) measure speed and accuracy for known station pairs. Semantic relevance and generated answer accuracy still need evaluation.
 
 ## Prototype architecture
 
