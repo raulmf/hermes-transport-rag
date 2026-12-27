@@ -1,99 +1,106 @@
-# Railway search with local RAG and Ollama
+# Fast answers from HERMES transport data
 
-Ask questions in Spanish about railway segments. The CLI shows the source rows
-before generating an answer. You can inspect retrieval without running an LLM.
+**How quickly can an analyst find a fact about a railway segment and check its source?** This Python prototype lets users ask questions in Spanish about a local snapshot of 1,182 railway records. It resolves named segments directly, uses FAISS for less specific searches and can ask a local Ollama model to explain the evidence.
 
-## Quick start
+The use case comes from [HERMES](https://mapas.fomento.gob.es/VisorHermes/?locale=es), the transport network map viewer from Spain’s [Ministry of Transport and Sustainable Mobility](https://transportes.gob.es/movilidad-sostenible). This repository demonstrates the railway workflow. It runs independently of the viewer and does not query live Ministry services.
 
-Use Python 3.12 from the repository root on the develop branch.
+> **¿Quién figura como titular del tramo entre Olloniego y Ablaña?**
+>
+> **ADIF** appears in `Titular` for the matching record. The source also gives the direction, the line and the date from which the record is valid.
+
+## Try it without an LLM
+
+From the repository root on `develop`, use Python 3.12. This exact lookup needs only the base Python dependencies.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-python rag_ferrocarriles.py --retrieve-only -q "¿Cuál es la longitud del tramo entre Olloniego y Ablaña?"
+python -m pip install numpy==2.3.5 pandas==2.2.3 "requests>=2.32.4,<3"
+python rag_ferrocarriles.py --retrieve-only -q "¿Quién figura como titular del tramo entre Olloniego y Ablaña?"
 ```
 
-On Windows PowerShell activate with `.venv\Scripts\Activate.ps1`. The shipped
-CSV is sufficient for this example. Expect row 756 with Longitud=3743.0.
-Row numbers are zero-based CSV positions and can change after a data refresh.
+On Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1`. The output below is abbreviated. Retrieval mode prints evidence, including the field that answers the question.
 
-For generation, install [Ollama](https://ollama.com/download), start the app
-or run `ollama serve` in another terminal, then run
+```text
+Fuentes: fila=756 (direct)
+fila=756 | Origen=OLLONIEGO | Destino=ABLAÑA | Longitud=3743.0 | …
+… Titular: ADIF; TENT: NO; …
+```
+
+For several questions, keep the index of station names in memory by starting one interactive session.
+
+```bash
+python rag_ferrocarriles.py --retrieve-only
+```
+
+Try `¿Cuál es la longitud del tramo entre Olloniego y Ablaña?` and `¿A qué eje pertenece el tramo entre Olloniego y Ablaña?`. Check `Longitud` and `Nombre_eje` in the same source record. The row number is a zero-based position in this snapshot and can change after a data refresh.
+
+## How the system selects evidence
+
+1. **Resolve station names.** Fold accents, case and punctuation. Prefer the longest matching station name. If the two endpoints identify a segment, return its record directly. Reversed requests retain the stored direction and receive a `reverse` label.
+2. **Rank candidates when needed.** A single known station limits the search to matching segments. If there are more candidates than the requested limit, FAISS ranks them by embedding distance. With no recognized stations, free-form queries can use the full semantic index.
+3. **Show the source.** The CLI prints row numbers and retrieval methods. With `--retrieve-only` it also prints the source fields and stops. Otherwise it sends the selected evidence and question to Ollama for a Spanish explanation.
+
+The [query code](rag_ferrocarriles.py) separates evidence selection from generation so each can be measured independently. Exact matching avoids embedding queries for known endpoints. A local language model remains useful when the user wants an explanation in natural language.
+
+## Enable semantic search and local generation
+
+Install the full dependencies for semantic queries, the index builder and the offline test suite.
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+For generation, install [Ollama](https://ollama.com/download) and start the app or run `ollama serve` in a separate terminal.
 
 ```bash
 ollama pull llama3.2
-python rag_ferrocarriles.py --no-stream -q "¿Cuál es la longitud del tramo entre Olloniego y Ablaña?"
+python rag_ferrocarriles.py --no-stream -q "¿Quién figura como titular del tramo entre Olloniego y Ablaña?"
 ```
 
-Check the answer against the source row. A model can misquote values or invent
-citations. Omit -q for interactive use or pass -f questions.txt for one UTF-8
-question per line. Use -k to change the result limit (default 2) and -m to
-select an installed model. OLLAMA_HOST defaults to http://127.0.0.1:11434.
-A remote host receives the question and retrieved data. Keep it local for
-private use. Model downloads require internet access on first use.
+Check that the answer identifies ADIF and cites `fila=756`. A generated explanation can misquote values or invent citations. Use the retrieval-only command above to inspect the supplied fields.
 
-## Retrieval
+- Omit `-q` for interactive use. Use `-f questions.txt` for one UTF-8 question per line. Batch mode prints each question.
+- Use `-k` to change the result limit (default 2) or `-m` to select an installed model.
+- `OLLAMA_HOST` defaults to `http://127.0.0.1:11434`. A remote host receives the question and retrieved data. Keep it local for private use. Model downloads require internet access on first use.
 
-- Match complete station names after folding case, accents and punctuation.
-  Longer names take precedence. Two recognized names select a direct segment.
-  Reverse matches are labeled and retain their actual direction. Multiple
-  matching rows stay in CSV order up to the result limit.
-- One station narrows the candidate set. When ranking is needed, FAISS
-  orders candidates by embedding distance. With no recognized stations,
-  general questions use semantic search across the dataset.
-- Explicit pairs without a direct match and queries with more than two
-  recognized names return no context. Unknown names can still fall through
-  to approximate search in free-form questions. This does not plan journeys,
-  calculate network totals or guarantee that a semantic match is relevant.
+## How fast is an exact lookup?
 
-The default semantic path uses all-MiniLM-L6-v2 and the first 384 dimensions
-of the existing 388-dimensional FAISS index. The last four numeric fields
-previously favored small values when a query had no measurements.
-Use the supplied index and row mapping with their matching CSV. Running
-`python createFAISSIndex.py` regenerates and overwrites the derived files
-from ferrocarriles.csv. Only load trusted local indexes.
+These local measurements used the retrieval code at [revision e90eb5a](https://github.com/raulmf/ollama/tree/e90eb5a1e77adfb1e9c73c87a1f14cd5999b8f7b). They cover direct lookup and evidence formatting only. Model inference, semantic ranking and live data access are outside these measurements.
 
-Use `--multilingual` to try paraphrase-multilingual-MiniLM-L12-v2 instead.
-It embeds short route descriptions in memory on the first semantic query of
-each run. It leaves the saved index unchanged. This option is experimental.
+| Measurement | Trials | Median | 95th percentile |
+| --- | ---: | ---: | ---: |
+| In memory, after loading the CSV and station index | 3,426 | 0.073 ms | 0.094 ms |
+| New CLI process for the Olloniego–Ablaña example, including imports and output capture | 10 | 1.36 s | 1.68 s |
+
+The in-memory test shuffled the 1,142 unique ordered station pairs three times. The CLI test used the same example on each launch. These results describe one Windows machine with an Intel x64 CPU, Python 3.12.16, NumPy 2.3.5 and pandas 2.2.3. The ten launches provide an indicative startup cost. For repeated lookups, reuse an interactive session.
 
 ## Reproduce the checks
 
 ```bash
 python -m unittest discover
 python evaluate.py
+python measure_retrieval.py
 ```
 
-The unit tests mock Ollama. The evaluation generates Spanish questions from
-unique ordered origin/destination pairs, using the CSV row as ground truth.
+The [nine unit tests](test_railway.py) cover retrieval behavior and mocked Ollama responses. The [evaluation](evaluate.py) uses the expected CSV position for each unique ordered station pair. The [timing script](measure_retrieval.py) checks that the retrieved record is correct before reporting timings.
 
-| Question set | Correct first result | Correct within first two |
-| --- | ---: | ---: |
-| 30 pairs sampled with seed 42 | 30/30 | 30/30 |
-| All unique pairs | 1142/1142 | 1142/1142 |
-| Same pairs with normalized names and alternate phrasing | 1142/1142 | 1142/1142 |
+| Structured lookup set | Expected row ranked first |
+| --- | ---: |
+| Seed 42 sample | 30/30 |
+| All unique ordered pairs | 1,142/1,142 |
+| Same pairs with normalized names and alternate phrasing | 1,142/1,142 |
 
-These are structured lookup regression checks on the bundled data. They do
-not measure unseen wording, semantic ranking, multilingual quality or generated
-answer accuracy. For a live smoke test, run the Ollama example above with and
-without --no-stream and check that the answer cites fila=756 and reports 3743.
+Both full sets exercise direct matching. Semantic relevance, robustness to unfamiliar wording and generated answer accuracy still need dedicated evaluation.
 
-## Reading the code
+## Data and limitations
 
-Start with [the query CLI](rag_ferrocarriles.py). Follow a question from
-`main` to `RailwaySearch.search`, then to `context_for` and optionally
-`generate`. For example, “entre Olloniego y Ablaña” resolves directly to
-a CSV row. A question about “tramos ferroviarios en servicio” can reach
-the semantic index. The latter ranks similar descriptions and cannot
-guarantee a complete list of all matching segments.
+The Ministry’s [HERMES railway layer](https://mapas.fomento.gob.es/arcgis3/rest/services/Hermes/0_FERROCARRILES_3B/MapServer/0) documents corresponding attributes such as `Origen`, `Destino`, `Longitud`, `Titular` and TEN-T classifications. The original export endpoint, extraction date, measurement conventions and redistribution terms for this particular snapshot remain unverified. Check the source field definitions before converting lengths or interpreting `Shape__Length`.
 
-[The index builder](createFAISSIndex.py) explains how the CSV and vector
-positions stay aligned. [The offline tests](test_railway.py) illustrate
-ambiguous names, reversed routes and interrupted responses.
-[The benchmark](evaluate.py) measures retrieval against the source CSV.
+- Twenty ordered pairs have two records with different lengths. The CLI returns matches in CSV order up to the result limit. Inspect both before choosing a value.
+- Some incomplete requests return no evidence. Others, including `de Olloniego a Atlantis`, can return records for the known endpoint alone. Check that the endpoints match the question.
+- Nearest-neighbor results can be irrelevant. The prototype does not plan journeys, compute network totals or provide live service updates.
+- The [index builder](createFAISSIndex.py) regenerates and overwrites derived files from `ferrocarriles.csv`. Use trusted indexes and keep the index, row mapping and ordered CSV from the same build. A reordered CSV can invalidate citations.
+- The default semantic path uses `all-MiniLM-L6-v2` and the 384 text dimensions from the 388-dimensional stored FAISS index. The four numeric dimensions are excluded because free-text queries lack corresponding measurements. The experimental `--multilingual` path embeds shorter route descriptions in memory with `paraphrase-multilingual-MiniLM-L12-v2` and leaves the saved index unchanged.
 
-To isolate a local server problem, run [the prompt example](test1_ollama.py)
-or [the chat example](test2_ollama.py). Both use the fixed localhost address
-and llama3.2 independently of the CLI environment settings. Neither sends
-railway records.
+For troubleshooting, [the prompt example](test1_ollama.py) and [the chat example](test2_ollama.py) contact the fixed localhost address with `llama3.2` and send no railway records.
