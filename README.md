@@ -1,12 +1,43 @@
 # Fast answers from HERMES transport data
 
-**How quickly can an analyst find a fact about a railway segment and check its source?** This Python prototype lets users ask questions in Spanish about a local snapshot of 1,182 railway records. It resolves named segments directly, uses FAISS for less specific searches and can ask a local Ollama model to explain the evidence.
+**Can an analyst ask a question in Spanish and quickly verify the answer against a transport record?** This project tests local retrieval-augmented generation (RAG) for [HERMES](https://mapas.fomento.gob.es/VisorHermes/?locale=es), the transport network viewer from Spain’s [Ministry of Transport and Sustainable Mobility](https://transportes.gob.es/movilidad-sostenible).
 
-The use case comes from [HERMES](https://mapas.fomento.gob.es/VisorHermes/?locale=es), the transport network map viewer from Spain’s [Ministry of Transport and Sustainable Mobility](https://transportes.gob.es/movilidad-sostenible). This repository demonstrates the railway workflow. It runs independently of the viewer and does not query live Ministry services.
+This initial feasibility study uses a local snapshot of 1,182 railway records and runs independently of the live viewer. The [benchmarks](#how-fast-is-an-exact-lookup) measure speed and accuracy for known station pairs. Semantic search quality and the accuracy of generated answers still need evaluation.
 
 > **¿Quién figura como titular del tramo entre Olloniego y Ablaña?**
 >
 > **ADIF** appears in `Titular` for the matching record. The source also gives the direction, the line and the date from which the record is valid.
+
+## Prototype architecture
+
+The [Python CLI](rag_ferrocarriles.py) selects evidence before it calls a language model. For the Olloniego–Ablaña question, it finds the segment directly. You can inspect the matching row without running FAISS or Ollama.
+
+```mermaid
+flowchart TD
+    Q["Spanish question"] --> R{"Station match?"}
+    CSV[("Local railway CSV")] --> R
+    R -->|Known pair| A["Direct or reverse lookup"]
+    R -->|One station| B["Filter by station"]
+    R -->|Free text| C["Rank with MiniLM and FAISS"]
+    A --> E["Show row references"]
+    B -->|Up to k rows| E
+    B -->|More than k rows| C
+    C --> E
+    E -->|Retrieval only| V["Display source fields"]
+    E -->|Default| L["Ollama reads the question and selected rows"]
+    L --> S["Spanish answer"]
+
+    classDef source fill:#e6f4f1,stroke:#167464,color:#0d433a
+    classDef search fill:#eaf1ff,stroke:#43649d,color:#1a335f
+    classDef output fill:#fff3dc,stroke:#aa6c16,color:#613600
+    class Q,CSV source
+    class R,A,B,C,E search
+    class V,L,S output
+```
+
+- **Station matching.** The CLI normalizes case, accents and punctuation, preferring longer names. If only the reverse segment exists, it labels the match `reverse` and keeps the direction recorded in the CSV.
+- **Semantic ranking.** The result limit `k` defaults to 2. When one station has more than `k` matching rows, MiniLM encodes the question and FAISS ranks the records by similarity. The CLI keeps only matches for that station. Free-text searches without recognized stations can use the full index.
+- **Answer generation.** The CLI prints row numbers and retrieval methods. With `--retrieve-only`, it displays the source fields and stops. Otherwise, it sends the question and selected evidence to Ollama. If retrieval returns no rows, the CLI reports the missing match and skips generation.
 
 ## Try it without an LLM
 
@@ -34,14 +65,6 @@ python rag_ferrocarriles.py --retrieve-only
 ```
 
 Try `¿Cuál es la longitud del tramo entre Olloniego y Ablaña?` and `¿A qué eje pertenece el tramo entre Olloniego y Ablaña?`. Check `Longitud` and `Nombre_eje` in the same source record. The row number is a zero-based position in this snapshot and can change after a data refresh.
-
-## How the system selects evidence
-
-1. **Resolve station names.** Fold accents, case and punctuation. Prefer the longest matching station name. If the two endpoints identify a segment, return its record directly. Reversed requests retain the stored direction and receive a `reverse` label.
-2. **Rank candidates when needed.** A single known station limits the search to matching segments. If there are more candidates than the requested limit, FAISS ranks them by embedding distance. With no recognized stations, free-form queries can use the full semantic index.
-3. **Show the source.** The CLI prints row numbers and retrieval methods. With `--retrieve-only` it also prints the source fields and stops. Otherwise it sends the selected evidence and question to Ollama for a Spanish explanation.
-
-The [query code](rag_ferrocarriles.py) separates evidence selection from generation so each can be measured independently. Exact matching avoids embedding queries for known endpoints. A local language model remains useful when the user wants an explanation in natural language.
 
 ## Enable semantic search and local generation
 
