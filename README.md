@@ -1,4 +1,4 @@
-# Fast answers from HERMES transport data
+# Fast answers from HERMES transport data (WIP)
 
 [HERMES](https://mapas.fomento.gob.es/VisorHermes/?locale=es) is a public geographic information system (GIS) from Spain’s [Ministry of Transport and Sustainable Mobility](https://transportes.gob.es/movilidad-sostenible). It brings together data on roads, railways, ports, airports and terminals across Spain. The viewer offers [more than 150 thematic maps and over 300 searchable attributes](https://es.linkedin.com/posts/transportesgob_hermes-mapas-tr%C3%A1fico-activity-7184141663659778048-LAsP), covering topics from traffic volumes to infrastructure ownership.
 
@@ -42,7 +42,9 @@ HERMES lets you explore the map or search railway records directly with **Consul
 
 ### 1. Prepare the railway records
 
-When the snapshot changes, the [index builder](createFAISSIndex.py) reads `ferrocarriles.csv` with pandas. It prepares a table for exact lookups and turns each row into a text description for similarity search. One description includes the following fields.
+The original railway records were extracted from the HERMES `Ferrocarriles` layer through its ArcGIS REST API and saved as [`ferrocarriles.csv`](ferrocarriles.csv). The [railway layer endpoint](https://mapas.fomento.gob.es/arcgis3/rest/services/Hermes/0_FERROCARRILES_3B/MapServer/0) documents fields such as `Codigo_tramo`, `Origen`, `Destino` and `Titular`.
+
+The [index builder](createFAISSIndex.py) reads this local CSV with pandas, prepares a table for exact lookups and turns each row into a text description for similarity search. One description includes the following fields.
 
 ```text
 Origen: OLLONIEGO; Destino: ABLAÑA; … Titular: ADIF
