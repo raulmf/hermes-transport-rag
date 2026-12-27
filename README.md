@@ -2,24 +2,39 @@
 
 [HERMES](https://mapas.fomento.gob.es/VisorHermes/?locale=es) is a public geographic information system (GIS) from Spain’s [Ministry of Transport and Sustainable Mobility](https://transportes.gob.es/movilidad-sostenible). It brings together data on roads, railways, ports, airports and terminals across Spain. The viewer offers [more than 150 thematic maps and over 300 searchable attributes](https://es.linkedin.com/posts/transportesgob_hermes-mapas-tr%C3%A1fico-activity-7184141663659778048-LAsP), covering topics from traffic volumes to infrastructure ownership.
 
-## From a place name to a railway record
-
-With so many layers, a simple question can take several steps to answer. Searching for a station gets you to the right place, but the ownership information belongs to the stretch of track between stations.
+## Two ways to find a railway segment in HERMES
 
 > **¿Quién figura como titular del tramo entre Olloniego y Ablaña?**
 >
 > Who is listed as the owner of the railway segment from Olloniego to Ablaña?
 
-| 1. Search for Olloniego | 2. Inspect the railway segment |
-| --- | --- |
-| [![HERMES national map with Olloniego results for a passenger terminal and several places](docs/images/hermes-olloniego-search.jpg)](docs/images/hermes-olloniego-search.jpg) | [![HERMES railway map showing the selected Olloniego–Ablaña segment and ADIF in the Titular field](docs/images/hermes-olloniego-ablana.jpg)](docs/images/hermes-olloniego-ablana.jpg) |
-| The search suggests a passenger terminal and several places. Selecting the terminal opens its own record. | Select the rail line on the map, check `Origen` and `Destino`, then scroll to `Titular`. The listed owner is **ADIF**. |
+HERMES lets you explore the map or search railway records directly with **Consultas y filtros** (Queries and filters). The same question illustrates how each approach works.
 
-*Select either screenshot to enlarge it. Both come from the [public HERMES viewer](https://mapas.fomento.gob.es/VisorHermes/?locale=es).*
+<table>
+  <tr>
+    <th>Explore the map</th>
+    <th>Query the railway layer</th>
+  </tr>
+  <tr>
+    <td width="64%" valign="top">
+      <a href="docs/images/hermes-olloniego-search.jpg"><img src="docs/images/hermes-olloniego-search.jpg" alt="HERMES place search for Olloniego with passenger terminal and location suggestions"></a><br>
+      <a href="docs/images/hermes-olloniego-ablana.jpg"><img src="docs/images/hermes-olloniego-ablana.jpg" alt="Selected Olloniego–Ablaña railway segment with ADIF in the Titular field"></a>
+    </td>
+    <td width="36%" valign="top">
+      <a href="docs/images/hermes-consultas-y-filtros.png"><img src="docs/images/hermes-consultas-y-filtros.png" alt="HERMES Consultas y filtros panel for Ferrocarriles with segment codes, origin, destination, use and owner filters"></a>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">Search for <strong>Olloniego</strong>, select the railway line near the station and check the endpoints. The segment record lists <strong>ADIF</strong> under <code>Titular</code>.</td>
+    <td valign="top">In <strong>Ferrocarriles</strong>, choose Olloniego under <em>Origen del tramo</em> and Ablaña under <em>Destino del tramo</em>. Select <strong>Aplicar</strong> to see matching records.</td>
+  </tr>
+</table>
+
+*Select any screenshot to enlarge it. All three show the [public HERMES viewer](https://mapas.fomento.gob.es/VisorHermes/?locale=es).*
 
 ## Why test retrieval-augmented generation (RAG)?
 
-This initial feasibility study asks whether analysts can go straight from a Spanish question to a verifiable answer, even when they don’t know which map layer or field to inspect. The prototype uses a local snapshot of **1,182 railway records** and runs independently of the live viewer.
+The filters are useful when you know which layer and fields to use. This initial feasibility study asks whether an analyst can instead describe the route in Spanish, get an answer and verify it against the source record. The prototype uses a local snapshot of **1,182 railway records** and runs independently of the live viewer.
 
 A direct lookup already answers the example above. Row `756` in the snapshot matches both the segment code `061320020` and the owner **ADIF** shown in HERMES. The harder case is a question that leaves out an endpoint or describes a route in other words. The prototype uses FAISS to rank candidate records when needed and can ask Ollama to explain them in Spanish. The analyst can inspect the source rows behind the answer.
 
