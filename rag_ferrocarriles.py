@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-RAG local con FAISS + Ollama sobre ferrocarriles.csv
+Retrieve railway segments locally and optionally ask Ollama to explain them.
+
+The CLI accepts Spanish questions. RailwaySearch selects evidence independently
+of generation, so retrieval can be evaluated without a running Ollama server.
 """
 
 from collections import defaultdict
@@ -15,13 +18,13 @@ import pandas as pd
 import requests
 import argparse
 
-# -------------------------
-# Configuración por defecto
-# -------------------------
+# Environment overrides are read at import time. Keep these three files from
+# the same build. A reordered CSV can have the right size but wrong citations.
 FAISS_INDEX_PATH = os.getenv("FAISS_INDEX", "ferrocarriles_faiss.index")
 DF_PATH = os.getenv("DF_PATH", "ferrocarriles_full.csv")
 ROW_IDS_PATH = os.getenv("ROW_IDS_PATH", "row_indices.npy")
 
+# This host receives the selected records and the question during generation.
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
 OLLAMA_CHAT_URL = f"{OLLAMA_HOST}/api/chat"
 
@@ -31,13 +34,18 @@ MAX_CHARS_PER_DOC = int(os.getenv("MAX_DOC_CHARS", "400"))
 
 OLLAMA_OPTIONS = {
     "temperature": 0.0,
-    # Limita tokens de salida para que no se bloquee por respuestas demasiado largas
+    # Limit generated tokens independently of the input character budget.
     "num_predict": 128,
 }
 
 
 
 def normalize(value):
+    """Build a shared search key for station labels and user input.
+
+    Strip combining marks after decomposition so Ablaña matches Ablana.
+    Punctuation separates words. Distinct names can collapse to one key,
+    so keep the original spelling in source rows and citations."""
     decomposed = unicodedata.normalize("NFKD", str(value).casefold())
     plain = "".join(c for c in decomposed if not unicodedata.combining(c))
     return " ".join(re.findall(r"[a-z0-9]+", plain))
@@ -47,10 +55,16 @@ class RailwaySearch:
     """Resolve named endpoints first. Rank less specific queries by text similarity."""
 
     def __init__(self, df, multilingual=False):
+        """Index the two endpoint columns once for the lifetime of a query session.
+
+        Row numbers refer to positions in this CSV snapshot. A directed pair
+        can have several records, while a station can occur at either end.
+        The multilingual flag only affects queries that need vector ranking."""
         self.df = df.reset_index(drop=True)
         self.multilingual = multilingual
         self.pairs = defaultdict(list)
         self.stations = defaultdict(set)
+        # First-token buckets avoid scanning every station for each input word.
         self.names = defaultdict(list)
         for row, (origin, destination) in enumerate(zip(df.Origen, df.Destino)):
             a, b = normalize(origin), normalize(destination)
@@ -63,6 +77,10 @@ class RailwaySearch:
             choices.sort(key=len, reverse=True)
 
     def mentions(self, question):
+        """Find complete station names in reading order, consuming each match once.
+
+        For example, 'Río Norte' wins over 'Río' at the same position.
+        The scan preserves repeated names and does not infer aliases."""
         words = normalize(question).split()
         found = []
         pos = 0
@@ -78,11 +96,18 @@ class RailwaySearch:
 
     @cached_property
     def semantic(self):
+        """Load and cache the encoder, search index and vector-to-row mapping.
+
+        Exact route lookups bypass this property. On first semantic use the
+        encoder may download weights. Both paths encode questions with the
+        same model used for their documents. Models with equal dimensions
+        can still produce incompatible embeddings."""
         import faiss
         from sentence_transformers import SentenceTransformer
 
         if self.multilingual:
             model = SentenceTransformer("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+            # Re-encode the corpus in memory and leave the shipped index intact.
             docs = [f"{r.Origen} a {r.Destino}. {r.Nombre_eje}. {r.Estado}"
                     for r in self.df.itertuples()]
             vectors = model.encode(docs, normalize_embeddings=True)
@@ -90,6 +115,7 @@ class RailwaySearch:
         else:
             saved = faiss.read_index(FAISS_INDEX_PATH)
             rows = np.load(ROW_IDS_PATH, allow_pickle=False)
+            # Require a permutation of all CSV positions, one per vector.
             if (saved.d != 388 or saved.ntotal != len(self.df)
                     or not np.array_equal(np.sort(rows), np.arange(len(self.df)))):
                 raise ValueError("Índice incompatible. Ejecuta createFAISSIndex.py")
@@ -97,11 +123,18 @@ class RailwaySearch:
             # distance toward short segments, so search only the text subspace.
             vectors = saved.reconstruct_n(0, saved.ntotal)[:, :384].copy()
             model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+        # Exact squared Euclidean search is practical for this small corpus.
         index = faiss.IndexFlatL2(vectors.shape[1])
         index.add(vectors)
         return model, index, rows
 
     def search(self, question, k=2):
+        """Return up to k source records with a label describing how each was found.
+
+        Prefer an ordered endpoint pair, then its reverse. A single station
+        restricts candidates. Without station constraints the search can
+        return weak neighbors because there is no similarity threshold.
+        An empty list tells the CLI to skip generation."""
         if k < 1:
             raise ValueError("k debe ser positivo")
         names = self.mentions(question)
@@ -112,7 +145,8 @@ class RailwaySearch:
             return [self.record(i, "direct" if direct else "reverse") for i in matches[:k]]
         if len(names) > 2 or not normalize(question):
             return []
-        # Do not silently substitute another segment for a missing endpoint.
+        # These common Spanish pair patterns suggest a missing endpoint.
+        # Other phrasings with unknown names can still reach semantic search.
         if re.search(r"\b(entre .+ y|desde .+ hasta) ", normalize(question)):
             return []
         allowed = self.stations[names[0]] if names else None
@@ -120,18 +154,27 @@ class RailwaySearch:
             return [self.record(i, "station") for i in sorted(allowed)]
         model, index, rows = self.semantic
         query = model.encode([question], normalize_embeddings=True)
+        # Rank the whole corpus before filtering by station. The global top k
+        # may contain no eligible records even when the station has many.
         _, indices = index.search(query, index.ntotal if allowed else min(k, index.ntotal))
+        # FAISS returns vector positions. Skip its -1 sentinel before lookup.
         ranked = [int(rows[j]) for j in indices[0] if j >= 0]
         if allowed:
             ranked = [i for i in ranked if i in allowed]
         return [self.record(i, "hybrid" if allowed else "semantic") for i in ranked[:k]]
 
     def record(self, i, method):
+        """Keep the CSV position, selection method and unmodified field values together."""
         attrs = self.df.iloc[i].to_dict()
         return dict(row=i, method=method, attrs=attrs)
 
 
 def context_for(results):
+    """Format evidence for both the terminal and Ollama.
+
+    Keep endpoints and measurements outside the character budget so
+    truncating the extra fields cannot remove them. Each source carries
+    its own row number for checking citations against the loaded CSV."""
     blocks = []
     for hit in results:
         attrs = hit["attrs"]
@@ -143,6 +186,11 @@ def context_for(results):
 
 
 def generate(context, question, model, stream):
+    """Yield answer text from one Ollama chat request.
+
+    The non-streaming endpoint returns a single JSON object. A streamed
+    reply consists of newline-delimited objects and must end with a done
+    flag. A failure can occur after some text has already been displayed."""
     payload = dict(model=model, stream=stream, options=OLLAMA_OPTIONS, messages=[
         {"role": "system", "content": (
             "Usa solo los datos del contexto ferroviario. Cita fila=... para cada dato. "
@@ -150,6 +198,7 @@ def generate(context, question, model, stream):
             "responde: No tengo datos suficientes en el contexto.")},
         {"role": "user", "content": f"CONTEXTO:\n{context}\n\nPREGUNTA:\n{question}"}
     ])
+    # The timeout tuple specifies connection and read inactivity in seconds.
     with requests.post(OLLAMA_CHAT_URL, json=payload, stream=stream, timeout=(10, 600)) as resp:
         resp.raise_for_status()
         if not stream:
@@ -168,6 +217,10 @@ def generate(context, question, model, stream):
 
 
 def questions(args):
+    """Yield raw input from one argument, a UTF-8 batch file or the terminal.
+
+    The caller handles whitespace consistently for all three sources.
+    The file stays open only while the generator is reading the batch."""
     if args.question is not None:
         yield args.question
     elif args.file:
@@ -182,6 +235,7 @@ def questions(args):
 
 
 def main():
+    """Reuse one search instance across questions and print evidence before generation."""
     parser = argparse.ArgumentParser(description="Consulta de tramos ferroviarios")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("-q", "--question")
@@ -207,6 +261,7 @@ def main():
             continue
         context = context_for(hits)
         print("Fuentes:", ", ".join(f"fila={h['row']} ({h['method']})" for h in hits))
+        # Keep this branch before the HTTP call so offline checks stay local.
         if args.retrieve_only:
             print(context)
             continue

@@ -78,3 +78,22 @@ These are structured lookup regression checks on the bundled data. They do
 not measure unseen wording, semantic ranking, multilingual quality or generated
 answer accuracy. For a live smoke test, run the Ollama example above with and
 without --no-stream and check that the answer cites fila=756 and reports 3743.
+
+## Reading the code
+
+Start with [the query CLI](rag_ferrocarriles.py). Follow a question from
+`main` to `RailwaySearch.search`, then to `context_for` and optionally
+`generate`. For example, “entre Olloniego y Ablaña” resolves directly to
+a CSV row. A question about “tramos ferroviarios en servicio” can reach
+the semantic index. The latter ranks similar descriptions and cannot
+guarantee a complete list of all matching segments.
+
+[The index builder](createFAISSIndex.py) explains how the CSV and vector
+positions stay aligned. [The offline tests](test_railway.py) illustrate
+ambiguous names, reversed routes and interrupted responses.
+[The benchmark](evaluate.py) measures retrieval against the source CSV.
+
+To isolate a local server problem, run [the prompt example](test1_ollama.py)
+or [the chat example](test2_ollama.py). Both use the fixed localhost address
+and llama3.2 independently of the CLI environment settings. Neither sends
+railway records.

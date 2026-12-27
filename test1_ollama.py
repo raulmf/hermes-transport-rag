@@ -1,4 +1,9 @@
-# test_ollama_generate.py
+"""Send a single prompt to the local Ollama generation endpoint.
+
+Run manually with llama3.2 installed. The main guard keeps test discovery
+offline. Streaming is disabled so the entire reply is one JSON document.
+"""
+
 import requests
 
 
@@ -9,4 +14,5 @@ if __name__ == "__main__":
         timeout=30,
     )
     r.raise_for_status()
+    # The generate endpoint returns plain completion text under response.
     print(r.json()["response"])
